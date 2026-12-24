@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: `Error::Other` holds a `Box<dyn core::error::Error + Send + Sync>` instead of a `Box<dyn core::error::Error + Send>`, making `Error` `Sync`: `?` now converts it into `Box<dyn Error + Send + Sync>` (e.g. `lambda_runtime::Error`). A `Box<dyn Error + Send>` no longer converts into `Error`.
+
 [Unreleased]: https://github.com/RustyServerless/dynamodb-facade/compare/v0.2.0...main
 
 ## [0.2.0]

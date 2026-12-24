@@ -94,7 +94,7 @@ pub enum Error {
     /// Use [`Error::other`] to wrap an arbitrary [`core::error::Error`] value
     /// into this variant.
     #[error(transparent)]
-    Other(#[from] Box<dyn core::error::Error + Send>),
+    Other(#[from] Box<dyn core::error::Error + Send + Sync>),
 
     /// A plain string error message.
     ///
@@ -210,5 +210,18 @@ where
 impl From<aws_sdk_dynamodb::Error> for Error {
     fn from(value: aws_sdk_dynamodb::Error) -> Self {
         Self::DynamoDB(Box::new(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Converts into `Box<dyn Error + Send + Sync>`, the error type of `lambda_runtime` and the AWS SDK
+    #[test]
+    fn error_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync + 'static>() {}
+        assert_send_sync::<Error>();
+        let _: Box<dyn core::error::Error + Send + Sync> = Error::custom("boxed").into();
     }
 }
