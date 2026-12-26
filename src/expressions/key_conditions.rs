@@ -1,6 +1,7 @@
 use core::fmt;
 use std::marker::PhantomData;
 
+use super::conditions::KEY_CONDITION_PREFIX;
 use crate::{AttributeDefinition, CompositeKeySchema, Condition, IntoAttributeValue, KeySchema};
 
 mod sealed_traits {
@@ -256,7 +257,7 @@ impl<'a, KS: CompositeKeySchema> KeyCondition<'a, KS> {
 
 impl<KS: KeySchema, S: KeyConditionState> fmt::Display for KeyCondition<'_, KS, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        self.0.fmt_with_prefix(f, KEY_CONDITION_PREFIX)
     }
 }
 

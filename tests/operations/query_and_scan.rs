@@ -15,6 +15,7 @@
 // Steps:
 //   1.  Batch put 5 users + 25 enrollments (30 items total, 2 batch chunks)
 //   2.  Query user's enrollments by PK + SK begins_with → 5 items
+//   2b. Same query with a filter (progress > 0.3) → 3 items
 //   3.  Query GSI iType for all users → 5 items
 //   4.  Query GSI iEmail by email → 1 user
 //   5.  Scan with filter (role == "instructor") → count matches seeded instructors
@@ -214,6 +215,29 @@ async fn query_and_scan() -> Result<()> {
             e.user_id, "user-0",
             "all returned enrollments should belong to user-0"
         );
+    }
+
+    // ---- 2bis. Query user's enrollments with a filter ----
+    //
+    // The key condition and the filter share the request's placeholder maps:
+    // their placeholders must not overwrite each other.  user-0's progress
+    // values are 0.0, 0.2, 0.4, 0.6 and 0.8, so 3 enrollments pass.
+    let advanced_for_user0: Vec<Enrollment> = Enrollment::query(
+        client.clone(),
+        Enrollment::key_condition("user-0").sk_begins_with("ENROLL#"),
+    )
+    .filter(Condition::gt("progress", 0.3))
+    .all()
+    .await?;
+
+    assert_eq!(
+        advanced_for_user0.len(),
+        3,
+        "should return the 3 enrollments of user-0 with progress > 0.3"
+    );
+    for e in &advanced_for_user0 {
+        assert_eq!(e.user_id, "user-0");
+        assert!(e.progress > 0.3);
     }
 
     // ---- 3. Query GSI iType for all users ----

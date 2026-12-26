@@ -753,6 +753,12 @@ impl<'a> core::ops::BitOr for Condition<'a> {
 
 // -- Internal build machinery -------------------------------------------------
 
+/// Placeholder prefix of condition and filter expressions.
+const CONDITION_PREFIX: &str = "c";
+/// Placeholder prefix of key condition expressions, distinct from
+/// [`CONDITION_PREFIX`] since a query carries both a key condition and a filter.
+pub(super) const KEY_CONDITION_PREFIX: &str = "k";
+
 #[derive(Debug, Default)]
 struct BuiltCondition {
     expression: Expression,
@@ -768,19 +774,31 @@ impl BuiltCondition {
 }
 
 impl Condition<'_> {
-    /// Builds the condition starting the placeholder counter at zero.
+    /// Builds the condition with `c`-prefixed placeholders, starting the counter at zero.
     fn build(self) -> BuiltCondition {
-        self.build_with_counter(&mut 0)
+        self.build_with_prefix(CONDITION_PREFIX)
+    }
+
+    /// Builds the condition with `prefix`-prefixed placeholders, starting the counter at zero.
+    ///
+    /// Expressions sharing a request (e.g. a key condition and a filter) need
+    /// distinct prefixes: their placeholders land in the same maps.
+    fn build_with_prefix(self, prefix: &str) -> BuiltCondition {
+        self.build_with_counter(prefix, &mut 0)
     }
 
     /// Builds the condition using a shared counter for unique placeholder names.
-    fn build_with_counter(self, counter: &mut usize) -> BuiltCondition {
+    fn build_with_counter(self, prefix: &str, counter: &mut usize) -> BuiltCondition {
         match self.0 {
-            ConditionInner::And(conditions) => Self::build_logical(conditions, " AND ", counter),
-            ConditionInner::Or(conditions) => Self::build_logical(conditions, " OR ", counter),
+            ConditionInner::And(conditions) => {
+                Self::build_logical(conditions, " AND ", prefix, counter)
+            }
+            ConditionInner::Or(conditions) => {
+                Self::build_logical(conditions, " OR ", prefix, counter)
+            }
 
             ConditionInner::Not(inner) => {
-                let mut built = inner.build_with_counter(counter);
+                let mut built = inner.build_with_counter(prefix, counter);
                 if !built.expression.is_empty() {
                     built.expression = format!("(NOT {})", built.expression);
                 }
@@ -788,10 +806,10 @@ impl Condition<'_> {
             }
 
             ConditionInner::Compare { attr, cmp, value } => {
-                let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+                let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                 let val_id = *counter;
                 *counter += 1;
-                let val_ph = format!(":c{val_id}");
+                let val_ph = format!(":{prefix}{val_id}");
                 BuiltCondition {
                     expression: format!("{attr_expr} {cmp} {val_ph}"),
                     names,
@@ -800,11 +818,11 @@ impl Condition<'_> {
             }
 
             ConditionInner::Between { attr, low, high } => {
-                let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+                let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                 let val_id = *counter;
                 *counter += 1;
-                let lo_ph = format!(":c{val_id}lo");
-                let hi_ph = format!(":c{val_id}hi");
+                let lo_ph = format!(":{prefix}{val_id}lo");
+                let hi_ph = format!(":{prefix}{val_id}hi");
                 BuiltCondition {
                     expression: format!("{attr_expr} BETWEEN {lo_ph} AND {hi_ph}"),
                     names,
@@ -816,11 +834,11 @@ impl Condition<'_> {
                 if values.is_empty() {
                     BuiltCondition::EMPTY
                 } else {
-                    let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+                    let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                     let val_id = *counter;
                     *counter += 1;
                     let val_phs: Vec<String> = (0..values.len())
-                        .map(|i| format!(":c{val_id}i{i}"))
+                        .map(|i| format!(":{prefix}{val_id}i{i}"))
                         .collect();
                     let in_list = val_phs.join(", ");
                     BuiltCondition {
@@ -832,7 +850,7 @@ impl Condition<'_> {
             }
 
             ConditionInner::Exists(attr) => {
-                let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+                let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                 BuiltCondition {
                     expression: format!("attribute_exists({attr_expr})"),
                     names,
@@ -841,7 +859,7 @@ impl Condition<'_> {
             }
 
             ConditionInner::NotExists(attr) => {
-                let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+                let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                 BuiltCondition {
                     expression: format!("attribute_not_exists({attr_expr})"),
                     names,
@@ -849,23 +867,26 @@ impl Condition<'_> {
                 }
             }
 
-            ConditionInner::BeginsWith { attr, prefix } => {
-                let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+            ConditionInner::BeginsWith {
+                attr,
+                prefix: begins,
+            } => {
+                let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                 let val_id = *counter;
                 *counter += 1;
-                let prefix_ph = format!(":c{val_id}");
+                let prefix_ph = format!(":{prefix}{val_id}");
                 BuiltCondition {
                     expression: format!("begins_with({attr_expr}, {prefix_ph})"),
                     names,
-                    values: vec![(prefix_ph, prefix)],
+                    values: vec![(prefix_ph, begins)],
                 }
             }
 
             ConditionInner::Contains { attr, value } => {
-                let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+                let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                 let val_id = *counter;
                 *counter += 1;
-                let val_ph = format!(":c{val_id}");
+                let val_ph = format!(":{prefix}{val_id}");
                 BuiltCondition {
                     expression: format!("contains({attr_expr}, {val_ph})"),
                     names,
@@ -874,10 +895,10 @@ impl Condition<'_> {
             }
 
             ConditionInner::SizeCompare { attr, cmp, value } => {
-                let (attr_expr, names) = resolve_attr_path(&attr, "c", counter);
+                let (attr_expr, names) = resolve_attr_path(&attr, prefix, counter);
                 let val_id = *counter;
                 *counter += 1;
-                let val_ph = format!(":c{val_id}");
+                let val_ph = format!(":{prefix}{val_id}");
                 BuiltCondition {
                     expression: format!("size({attr_expr}) {cmp} {val_ph}"),
                     names,
@@ -891,6 +912,7 @@ impl Condition<'_> {
     fn build_logical(
         conditions: Vec<Condition>,
         operator: &str,
+        prefix: &str,
         counter: &mut usize,
     ) -> BuiltCondition {
         let mut result = BuiltCondition::default();
@@ -901,7 +923,7 @@ impl Condition<'_> {
                 expression,
                 names,
                 values,
-            } = cond.build_with_counter(counter);
+            } = cond.build_with_counter(prefix, counter);
             if !expression.is_empty() {
                 parts.push(expression);
                 result.names.extend(names);
@@ -954,7 +976,14 @@ impl Condition<'_> {
 /// ```
 impl fmt::Display for Condition<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let built = self.clone().build();
+        self.fmt_with_prefix(f, CONDITION_PREFIX)
+    }
+}
+
+impl Condition<'_> {
+    /// [`Display`](fmt::Display) with `prefix`-prefixed placeholders.
+    pub(super) fn fmt_with_prefix(&self, f: &mut fmt::Formatter<'_>, prefix: &str) -> fmt::Result {
+        let built = self.clone().build_with_prefix(prefix);
         if built.expression.is_empty() {
             return f.write_str("<none>");
         }
@@ -998,7 +1027,7 @@ impl<B: ConditionableBuilder> ApplyCondition<B> for Option<Condition<'_>> {
 
 impl<B: KeyConditionableBuilder> ApplyKeyCondition<B> for Condition<'_> {
     fn apply_key_condition(self, builder: B) -> B {
-        let built = self.build();
+        let built = self.build_with_prefix(KEY_CONDITION_PREFIX);
         if built.expression.is_empty() {
             return builder;
         }

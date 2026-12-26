@@ -582,3 +582,60 @@ impl<TD: TableDefinition, T, F: FilterState, P: ProjectionState> QueryRequest<TD
         dynamodb_stream_query(self.builder)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aws_sdk_dynamodb::types::AttributeValue;
+
+    use super::super::super::test_fixtures::*;
+    use super::*;
+
+    fn client() -> aws_sdk_dynamodb::Client {
+        let config = aws_sdk_dynamodb::Config::builder()
+            .behavior_version(aws_sdk_dynamodb::config::BehaviorVersion::latest())
+            .build();
+        aws_sdk_dynamodb::Client::from_conf(config)
+    }
+
+    fn s(value: &str) -> AttributeValue {
+        AttributeValue::S(value.to_owned())
+    }
+
+    #[test]
+    fn test_filter_placeholders_distinct_from_key_condition() {
+        let request = QueryRequest::<PlatformTable>::with_client(
+            client(),
+            KeyCondition::pk("USER#user-1").sk_begins_with("ENROLL#"),
+        )
+        .filter(Condition::eq("status", "active") & Condition::ge("progress", "0.5"))
+        .into_inner();
+        let input = request.as_input();
+
+        let key_condition = input
+            .get_key_condition_expression()
+            .as_deref()
+            .expect("key condition is set");
+        let filter = input
+            .get_filter_expression()
+            .as_deref()
+            .expect("filter is set");
+        let values = input
+            .get_expression_attribute_values()
+            .as_ref()
+            .expect("values are set");
+        let names = input
+            .get_expression_attribute_names()
+            .as_ref()
+            .expect("`status` is aliased");
+
+        assert_eq!(key_condition, "(PK = :k0 AND begins_with(SK, :k1))");
+        assert_eq!(filter, "(#c0 = :c1 AND progress >= :c2)");
+        assert_eq!(values.len(), 4);
+        assert_eq!(values[":k0"], s("USER#user-1"));
+        assert_eq!(values[":k1"], s("ENROLL#"));
+        assert_eq!(values[":c1"], s("active"));
+        assert_eq!(values[":c2"], s("0.5"));
+        assert_eq!(names.len(), 1);
+        assert_eq!(names["#c0"], "status");
+    }
+}

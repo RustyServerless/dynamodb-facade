@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A `Query` with a filter no longer returns wrong results: the key condition and the filter both used `:c0`, `:c1`… placeholders, so the filter's values replaced the key condition's in `ExpressionAttributeValues` and DynamoDB silently matched other keys, usually none. Key conditions now use `:k0`, `#k0`… placeholders, also shown by `KeyCondition`'s alternate `Display` (`{:#}`).
+
 [Unreleased]: https://github.com/RustyServerless/dynamodb-facade/compare/v0.3.0...main
 
 ## [0.3.0] - 2026-12-24
